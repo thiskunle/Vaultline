@@ -2,13 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../models/otp_account.dart';
 import '../providers/vault_providers.dart';
 import '../security/biometrics.dart';
 import '../theme/app_theme.dart';
 import '../widgets/account_card.dart';
+import '../routing/app_router.dart';
 import 'add_methods.dart';
+import 'passwords_tab.dart';
 
 /// Inside the vault: the authenticator codes.
 class HomeScreen extends ConsumerStatefulWidget {
@@ -20,6 +23,9 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> with SingleTickerProviderStateMixin {
   /// One shared tick keeps every card's ring and code in step.
+  /// 0 = Codes, 1 = Passwords.
+  int _tab = 0;
+
   late final AnimationController _tick = AnimationController(vsync: this, duration: const Duration(seconds: 1))
     ..repeat();
 
@@ -132,49 +138,82 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with SingleTickerProvid
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(VSpace.page, VSpace.sm, VSpace.page, VSpace.md),
-              child: Text('Authenticator', style: t.headlineMedium),
+              child: Text(_tab == 0 ? 'Authenticator' : 'Passwords', style: t.headlineMedium),
             ),
             Expanded(
-              child: accounts.when(
-                loading: () => const Center(child: CircularProgressIndicator.adaptive()),
-                error: (_, _) => const _Message(
-                  icon: Icons.error_outline_rounded,
-                  title: 'Couldn’t read your accounts',
-                  body: 'Nothing has been deleted. Restart Vaultline to try again.',
-                ),
-                data: (list) => list.isEmpty
-                    ? _Message(
-                        icon: Icons.shield_moon_outlined,
-                        title: 'No accounts yet',
-                        body: 'Add the setup key from a service’s 2FA settings\nto start getting codes here.',
-                        action: FilledButton.icon(
-                          key: const Key('add-first-account'),
-                          onPressed: () => showAddMethods(context, ref),
-                          icon: const Icon(Icons.add_rounded),
-                          label: const Text('Add account'),
-                        ),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(VSpace.md, 0, VSpace.md, 110),
-                        itemCount: list.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 12),
-                        itemBuilder: (context, i) => enter(
-                          AccountCard(
-                            account: list[i],
-                            tick: _tick,
-                            now: now,
-                            onCopy: (code) => _copy(list[i], code),
-                            onMore: () => _more(list[i]),
-                          ),
-                          i,
-                        ),
+              child: _tab == 1
+                  ? const PasswordsTab()
+                  : accounts.when(
+                      loading: () => const Center(child: CircularProgressIndicator.adaptive()),
+                      error: (_, _) => const _Message(
+                        icon: Icons.error_outline_rounded,
+                        title: 'Couldn’t read your accounts',
+                        body: 'Nothing has been deleted. Restart Vaultline to try again.',
                       ),
-              ),
+                      data: (list) => list.isEmpty
+                          ? _Message(
+                              icon: Icons.shield_moon_outlined,
+                              title: 'No accounts yet',
+                              body: 'Add the setup key from a service’s 2FA settings\nto start getting codes here.',
+                              action: FilledButton.icon(
+                                key: const Key('add-first-account'),
+                                onPressed: () => showAddMethods(context, ref),
+                                icon: const Icon(Icons.add_rounded),
+                                label: const Text('Add account'),
+                              ),
+                            )
+                          : ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(VSpace.md, 0, VSpace.md, 110),
+                              itemCount: list.length,
+                              separatorBuilder: (_, _) => const SizedBox(height: 12),
+                              itemBuilder: (context, i) => enter(
+                                AccountCard(
+                                  account: list[i],
+                                  tick: _tick,
+                                  now: now,
+                                  onCopy: (code) => _copy(list[i], code),
+                                  onMore: () => _more(list[i]),
+                                ),
+                                i,
+                              ),
+                            ),
+                    ),
             ),
           ],
         ),
       ),
-      floatingActionButton: (accounts.value?.isNotEmpty ?? false)
+      bottomNavigationBar: NavigationBar(
+        backgroundColor: VColors.surface,
+        indicatorColor: VColors.accent.withValues(alpha: 0.18),
+        selectedIndex: _tab,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        destinations: const [
+          NavigationDestination(
+            key: Key('tab-codes'),
+            icon: Icon(Icons.pin_outlined),
+            selectedIcon: Icon(Icons.pin_rounded, color: VColors.accent),
+            label: 'Codes',
+          ),
+          NavigationDestination(
+            key: Key('tab-passwords'),
+            icon: Icon(Icons.key_outlined),
+            selectedIcon: Icon(Icons.key_rounded, color: VColors.accent),
+            label: 'Passwords',
+          ),
+        ],
+      ),
+      floatingActionButton: _tab == 1
+          ? ((ref.watch(passwordsProvider).value?.isNotEmpty ?? false)
+                ? FloatingActionButton.extended(
+                    key: const Key('add-password'),
+                    backgroundColor: VColors.accent,
+                    foregroundColor: VColors.night,
+                    onPressed: () => context.push(Routes.newPassword),
+                    icon: const Icon(Icons.add_rounded),
+                    label: const Text('Add password', style: TextStyle(fontWeight: FontWeight.w700)),
+                  )
+                : null)
+          : (accounts.value?.isNotEmpty ?? false)
           ? FloatingActionButton.extended(
               key: const Key('add-account'),
               backgroundColor: VColors.accent,
@@ -258,6 +297,8 @@ class _SettingsSheet extends ConsumerWidget {
                 onChanged: (on) async {
                   // Turning it on needs a successful biometric check first.
                   if (on && !await ref.read(biometricsProvider).authenticate('Turn on biometric unlock')) return;
+                  // On: keep a keystore copy of the vault key. Off: delete it.
+                  await ref.read(vaultKeyServiceProvider).setBiometricCopy(on ? ref.read(sessionKeyProvider) : null);
                   await ref.read(biometricEnabledProvider.notifier).set(on);
                 },
               ),

@@ -115,7 +115,12 @@ void main() {
       await tester.tap(find.byKey(Key('key-$d')));
       await wait(tester, const Duration(milliseconds: 90));
     }
-    await wait(tester, const Duration(seconds: 4));
+    // Unlock time varies (PIN check + vault key, then the door): wait for
+    // the vault to actually open rather than a fixed delay.
+    for (var i = 0; i < 150 && find.text('Authenticator').evaluate().isEmpty; i++) {
+      await wait(tester, const Duration(milliseconds: 100));
+    }
+    await wait(tester, const Duration(milliseconds: 500));
 
     // Choose image → real decoder → pre-filled form.
     await tester.tap(find.byKey(const Key('add-first-account')));

@@ -7,6 +7,7 @@ import '../screens/add_account_screen.dart';
 import '../screens/home_screen.dart';
 import '../models/otp_account.dart';
 import '../screens/lock_screen.dart';
+import '../screens/password_editor_screen.dart';
 import '../screens/scan_screen.dart';
 import '../screens/setup_screen.dart';
 import '../screens/splash_screen.dart';
@@ -18,6 +19,8 @@ abstract final class Routes {
   static const home = '/home';
   static const addAccount = '/home/add';
   static const scan = '/home/scan';
+  static const newPassword = '/home/password';
+  static String password(String id) => '/home/password/$id';
 }
 
 CustomTransitionPage<void> _fade(GoRouterState state, Widget child) => CustomTransitionPage<void>(
@@ -68,6 +71,16 @@ final routerProvider = Provider<GoRouter>((ref) {
             builder: (_, s) => AddAccountScreen(initial: s.extra as OtpAccount?),
           ),
           GoRoute(path: 'scan', builder: (_, _) => const ScanScreen()),
+          GoRoute(
+            path: 'password',
+            builder: (_, _) => const PasswordEditorScreen(),
+            routes: [
+              GoRoute(
+                path: ':id',
+                builder: (_, s) => PasswordEditorScreen(id: s.pathParameters['id']),
+              ),
+            ],
+          ),
         ],
       ),
     ],

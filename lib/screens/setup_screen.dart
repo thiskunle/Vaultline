@@ -75,6 +75,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     }
     setState(() => _step = _Step.saving);
     await ref.read(lockServiceProvider).setPin(_pin);
+    ref.read(sessionKeyProvider.notifier).set(await ref.read(vaultKeyServiceProvider).unlockWithPin(_pin));
     final kind = await ref.read(biometricKindProvider.future);
     if (!mounted) return;
     setState(() => _step = kind == BiometricKind.none ? _Step.opening : _Step.biometric);
@@ -82,7 +83,10 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
 
   Future<void> _enableBiometric() async {
     final ok = await ref.read(biometricsProvider).authenticate('Turn on biometric unlock');
-    if (ok) await ref.read(biometricEnabledProvider.notifier).set(true);
+    if (ok) {
+      await ref.read(vaultKeyServiceProvider).setBiometricCopy(ref.read(sessionKeyProvider));
+      await ref.read(biometricEnabledProvider.notifier).set(true);
+    }
     if (mounted) setState(() => _step = _Step.opening);
   }
 

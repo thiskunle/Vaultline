@@ -64,6 +64,12 @@ class PinHasher {
     return constantTimeEquals(candidate, record.hash);
   }
 
+  /// Derives 256 bits of key material from [pin] and [salt] (used to wrap
+  /// the vault key). Same PBKDF2 settings as the verifier, separate salt.
+  Future<Uint8List> deriveKey(String pin, Uint8List salt) => _run(pin, salt, iterations);
+
+  static Uint8List randomBytes(int length) => _randomBytes(length);
+
   Future<Uint8List> _run(String pin, Uint8List salt, int iterations) =>
       inBackground ? Isolate.run(() => _derive(pin, salt, iterations)) : _derive(pin, salt, iterations);
 

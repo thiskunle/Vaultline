@@ -1,14 +1,19 @@
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/otp_account.dart';
+import '../models/password_item.dart';
 import '../security/accounts_repository.dart';
 import '../security/biometrics.dart';
+import '../security/breach_checker.dart';
 import '../security/lock_service.dart';
+import '../security/password_repository.dart';
 import '../security/pin_hasher.dart';
 import '../security/qr_sources.dart';
 import '../security/secure_store.dart';
+import '../security/vault_crypto.dart';
 
 final secureStoreProvider = Provider<SecureStore>((ref) => const PlatformSecureStore());
 final biometricsProvider = Provider<Biometrics>((ref) => PlatformBiometrics());
@@ -33,7 +38,11 @@ class VaultController extends AsyncNotifier<VaultStatus> {
   /// Called by the lock/setup screens once the door has finished opening.
   void markUnlocked() => state = const AsyncData(VaultStatus.unlocked);
 
-  void lock() => state = const AsyncData(VaultStatus.locked);
+  /// Locks the vault and forgets the vault key.
+  void lock() {
+    ref.read(sessionKeyProvider.notifier).clear();
+    state = const AsyncData(VaultStatus.locked);
+  }
 }
 
 final vaultControllerProvider = AsyncNotifierProvider<VaultController, VaultStatus>(VaultController.new);
@@ -97,3 +106,59 @@ final qrImageReaderProvider = Provider<QrImageReader>((ref) => PlatformQrImageRe
 /// Live camera view for scanning (overridden in tests, where there is no
 /// camera).
 final qrCameraProvider = Provider<QrCameraBuilder>((ref) => platformQrCamera);
+
+final vaultKeyServiceProvider = Provider<VaultKeyService>(
+  (ref) => VaultKeyService(store: ref.watch(secureStoreProvider), hasher: ref.watch(pinHasherProvider)),
+);
+
+/// The vault key while the vault is open; null when locked. Held in memory
+/// only.
+class SessionKey extends Notifier<Uint8List?> {
+  @override
+  Uint8List? build() => null;
+
+  void set(Uint8List key) => state = key;
+  void clear() => state = null;
+}
+
+final sessionKeyProvider = NotifierProvider<SessionKey, Uint8List?>(SessionKey.new);
+
+final passwordRepositoryProvider = Provider((ref) => PasswordRepository(ref.watch(secureStoreProvider)));
+
+/// Decrypted passwords, sorted by title. Empty while locked.
+class PasswordsController extends AsyncNotifier<List<PasswordItem>> {
+  @override
+  Future<List<PasswordItem>> build() async {
+    final key = ref.watch(sessionKeyProvider);
+    if (key == null) return const [];
+    return _sorted(await ref.read(passwordRepositoryProvider).load(key));
+  }
+
+  Future<void> upsert(PasswordItem item) async {
+    final key = ref.read(sessionKeyProvider);
+    if (key == null) throw StateError('Vault is locked');
+    final updated = _sorted([...(await future).where((i) => i.id != item.id), item]);
+    await ref.read(passwordRepositoryProvider).save(key, updated);
+    state = AsyncData(updated);
+  }
+
+  Future<void> remove(String id) async {
+    final key = ref.read(sessionKeyProvider);
+    if (key == null) throw StateError('Vault is locked');
+    final updated = [...await future]..removeWhere((i) => i.id == id);
+    await ref.read(passwordRepositoryProvider).save(key, updated);
+    state = AsyncData(updated);
+  }
+
+  static List<PasswordItem> _sorted(List<PasswordItem> items) =>
+      [...items]..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+}
+
+/// No automatic retry: data that won't decrypt must be reported, not looped.
+final passwordsProvider = AsyncNotifierProvider<PasswordsController, List<PasswordItem>>(
+  PasswordsController.new,
+  retry: (_, _) => null,
+);
+
+/// Have I Been Pwned range-API checker (overridden in tests).
+final breachCheckerProvider = Provider<BreachChecker>((ref) => BreachChecker());

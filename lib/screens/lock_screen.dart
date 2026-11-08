@@ -89,6 +89,8 @@ class _LockScreenState extends ConsumerState<LockScreen> {
     if (!mounted) return;
     switch (result) {
       case Unlocked():
+        await _openVaultKey(_pin);
+        if (!mounted) return;
         HapticFeedback.mediumImpact();
         setState(() {
           _busy = false;
@@ -117,12 +119,34 @@ class _LockScreenState extends ConsumerState<LockScreen> {
     }
   }
 
+  /// Unwraps the vault key with the verified PIN. Also creates the keystore
+  /// copy for biometric unlock if it's on but the copy doesn't exist yet
+  /// (vaults set up before the password vault existed).
+  Future<void> _openVaultKey(String pin) async {
+    final keys = ref.read(vaultKeyServiceProvider);
+    final key = await keys.unlockWithPin(pin);
+    ref.read(sessionKeyProvider.notifier).set(key);
+    if (await _lock.biometricEnabled() && await keys.unlockWithBiometrics() == null) {
+      await keys.setBiometricCopy(key);
+    }
+  }
+
   Future<void> _biometric() async {
     if (_busy || _opening || _lockedUntil != null) return;
     setState(() => _busy = true);
     final ok = await ref.read(biometricsProvider).authenticate('Unlock your vault');
     if (!mounted) return;
+    final key = ok ? await ref.read(vaultKeyServiceProvider).unlockWithBiometrics() : null;
+    if (!mounted) return;
+    if (ok && key == null) {
+      setState(() {
+        _busy = false;
+        _message = 'Enter your PIN once to finish setting up biometric unlock.';
+      });
+      return;
+    }
     if (ok) {
+      ref.read(sessionKeyProvider.notifier).set(key!);
       await _lock.recordBiometricUnlock();
       if (!mounted) return;
       HapticFeedback.mediumImpact();
